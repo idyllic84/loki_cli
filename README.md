@@ -1,125 +1,199 @@
 # loki_cli
 
-独立的 **Microsoft Entra (Loki LLM API) 命令行工具**。
+在 Windows 终端中直接使用企业 Microsoft 365 身份访问 Loki 上的 Claude、GPT 等模型，同时支持模型列表查询、云端用量查询、网页搜索和网页正文抓取。无需单独启动代理服务。
 
-通过 Windows WAM Broker (`@azure/msal-node` + `@azure/msal-node-extensions`) 直接获取 M365 Entra 令牌并请求 Loki LLM API，零守护进程、无外部框架依赖。同时支持 **Claude (`/v1/messages`)** 与 **OpenAI (`/responses`)** 两大模型家族，以及实时模型目录、云端配额查询、基础网页搜索与网页正文抓取。
+## 使用前准备
 
----
+- Windows 电脑，已登录企业 Microsoft 365 账号。
+- 账号具备 Loki 服务访问权限。
+- 已安装 Git，以及 **Node.js 22.6.0 或更高版本**。
 
-## 一、主要功能
+> 本工具不是微软的官方产品。安装不会授予 Loki 访问权限；所有调用以你的企业身份发送，用量和数据处理受上游服务及组织政策约束。
 
-- **Windows WAM SSO 静默/交互登录**：本机已登录公司 M365 账号时直接静默获取并自动刷新 Token，全程无控制台弹窗（`windowsHide: true`）。
-- **多环境切换与复合模型语法**：支持 `prod`、`msit`、`df` 三个环境别名及自定义 HTTPS 地址；支持 `-m df/claude-opus-5.5`、`-m prod/gpt-61-sol` 等 `<endpoint>/<model>` 复合调用语法。
-- **实时模型目录（`loki models`）**：从 `<endpoint>/models` 实时拉取可用模型、上下文窗口、最大输出 Token、推理档位与计费单价。
-- **实时云端配额（`loki usage`）**：从 `<endpoint>/quota` 实时查询当前计费周期已消耗的 `ai_credits`、折算金额与重置时间。
-- **基础网页搜索与正文抓取（`loki search` / `loki browse`）**：直接调用 `<endpoint>/tools/web/mcp` 的 `web`（搜索标题、链接、日期）与 `browse`（抓取指定 URL 的 Markdown 正文）基础能力。
-- **灵活的输入与输出**：支持命令行文本、单文件/多文件输入（`-f`）、标准输入管道（`stdin`），输出默认到 `stdout` 并支持通过 `-o <path>` 重定向到文件。
+## 第一步：安装
 
----
-
-## 二、安装与初始化
-
-### 1. 环境要求
-
-- **操作系统**：Windows（依赖 Windows WAM Broker 进行 Entra SSO 认证）
-- **Node.js**：`>= 22.6.0`（支持原生 `--experimental-strip-types`）
-- **M365 登录态**：本机已登录企业 M365 账号
-
-### 2. 下载与安装
+在 PowerShell 中执行：
 
 ```powershell
 git clone https://github.com/idyllic84/loki_cli.git
 cd loki_cli
 npm install
-npm run install:global   # 将独立运行副本安装到 ~/.loki-cli/app 并注册全局 `loki` 命令（与开发目录隔离）
+npm run install:global
 ```
 
-### 3. 登录与验证
+`npm run install:global` 会将独立运行副本安装到 `~/.loki-cli/app`，并注册全局 `loki` 命令，不会把全局命令直接指向下载的源码目录。
+
+## 第二步：先登录 Loki
+
+**首次使用前先执行：**
 
 ```powershell
-loki login               # 默认使用 WAM 静默 SSO 登录
-loki whoami              # 查看当前账号、Token 状态、默认环境与默认模型
+loki login
+loki whoami
 ```
 
----
-
-## 三、使用指南
-
-### 1. 命令总览
-
-```text
-loki [options] [prompt...]              # 默认主命令：向 LLM 发送请求（默认流式输出到 stdout）
-loki ask [options] [prompt...]          # 显式子命令形式
-
-loki login [--account <upn> | --picker] # M365 Entra WAM 登录（默认静默 SSO）
-loki logout                             # 清除本地缓存的访问令牌
-loki whoami                             # 查看当前账号、令牌剩余有效期、默认 Endpoint 与模型
-
-loki endpoint [prod|msit|df|<url>]      # 查看或切换默认 Endpoint
-loki model [ep/model_id | model_id]     # 查看或设置默认模型（可带 endpoint 前缀）
-loki models [-e <endpoint>] [--json]    # 实时从 GET /models 获取并展示可用模型列表
-loki usage  [-e <endpoint>] [--json]    # 实时从 GET /quota 查询云端配额与消费详情
-loki search [options] <query...>        # 调用 Loki WebGrounding (web) 搜索网页标题与链接
-loki browse [options] <url>             # 调用 Loki WebGrounding (browse) 抓取指定 URL 的网页正文
-```
-
-### 2. 调用 LLM
+本机已登录企业账号时，通常可静默完成登录。需要指定账号或打开 Windows 账号选择器时，可执行：
 
 ```powershell
-# 直接使用 <endpoint>/<model> 复合语法调用
-loki -m df/claude-opus-5.5 "用三句话总结 Raft 协议"
-loki -m prod/claude-opus-5 "解释一下 TypeScript 的协变与逆变"
-loki -m prod/gpt-61-sol "写一个快速排序"
-
-# 单文件直接作为 Prompt
-loki -m claude-opus-5 -f .\prompt.md
-
-# 多个文件作为上下文 + 提问文本
-loki -m df/claude-opus-5.5 -f .\src\cli.ts -f .\src\llm.ts "检查这两个文件是否有异常处理遗漏"
-
-# 管道输入 (stdin) + 输出保存到文件 (-o)
-git diff | loki -m claude-sonnet-5.5 -o commit-msg.txt "根据 diff 编写一条简洁的 commit message"
+loki login --account user@example.com
+loki login --picker
 ```
 
-#### Prompt / Ask 常用参数
+`loki whoami` 会显示当前账号、令牌剩余有效期、默认服务环境和默认模型。
+
+## 第三步：查看和选择模型
+
+查看当前可用模型：
+
+```powershell
+loki models
+```
+
+列表来自当前环境的实时查询，包含模型 ID、上下文窗口、最大输出长度、参考单价和支持的推理档位。
+
+可以设置默认模型：
+
+```powershell
+loki model claude-opus-5
+loki model df/claude-opus-5.5
+```
+
+也可以在单次提问时用 `-m` 指定模型，不必先改默认配置：
+
+```powershell
+loki -m claude-opus-5 "用三句话总结 Raft 协议"
+loki -m gpt-61-sol "写一个快速排序"
+loki -m df/claude-opus-5.5 "解释 TypeScript 的协变与逆变"
+```
+
+模型 ID 会随服务更新，以 `loki models` 的实时结果为准。
+
+## 第四步：提问与处理文件
+
+### 直接提问
+
+```powershell
+loki "解释这段错误日志的常见原因"
+```
+
+### 调整推理强度
+
+```powershell
+loki -m claude-opus-5.5 -t xhigh "分析这个并发问题"
+loki -t low "给这段文字改写得更简洁"
+```
+
+可选档位：`off`、`low`、`medium`、`high`、`xhigh`、`max`，默认为 `high`。如需在终端查看思考过程，可加 `--show-thinking`。
+
+### 读取文件或管道输入
+
+```powershell
+# 单个文件直接作为提示词
+loki -f .\prompt.md
+
+# 附带一个或多个文件并提问
+loki -f .\src\cli.ts -f .\src\llm.ts "检查这两个文件的错误处理"
+
+# 从管道输入内容
+git diff | loki "根据 diff 写一条简洁的 commit message"
+```
+
+### 保存输出到文件
+
+默认输出到终端标准输出；加上 `-o` 可写入文件：
+
+```powershell
+loki -f .\prompt.md -o .\answer.md
+loki --json -o .\answer.json "列出三个测试场景"
+```
+
+## 其他常用命令
+
+### 查看云端用量
+
+```powershell
+loki usage
+loki usage -e df
+```
+
+显示当前计费周期已消耗的 `ai_credits`、估算美元金额、额度状态和重置时间。
+
+### 切换服务环境
+
+默认使用 **prod（生产环境）**，一般无需修改。
+
+```powershell
+loki endpoint
+loki endpoint prod
+loki endpoint msit
+loki endpoint df
+```
+
+单次命令也可以用 `-e prod`、`-e msit` 或 `-e df` 临时指定环境。
+
+### 网页搜索与网页正文阅读
+
+`search` 和 `browse` 是两个独立命令，不会自动组合：
+
+```powershell
+# 搜索网页标题、链接和日期
+loki search "TypeScript release notes"
+loki search -n 4 --lang zh --region CN "微软开发者大会"
+
+# 抓取单个网页正文（最多 20000 字符）
+loki browse https://www.typescriptlang.org/
+loki browse --max-length 8000 -o .\page.md https://example.com
+```
+
+## 常用参数速查
 
 | 参数 | 简写 | 默认值 | 说明 |
 |---|---|---|---|
-| `--model <ep/id\|id>` | `-m` | `claude-opus-5` | 模型名，或 `<prod\|msit\|df>/<model_id>` |
-| `--endpoint <ep>` | `-e` | `prod` | 临时覆盖本次请求的 Endpoint (`prod` \| `msit` \| `df` \| `https://...`) |
-| `--file <path>` | `-f` | 无（可多次） | 读取文件作为 Prompt 或附加文件上下文 |
-| `--system <text>` | `-s` | 无 | 指定 System Prompt |
-| `--system-file <path>` | | 无 | 从文件读取 System Prompt |
+| `--model <ep/id\|id>` | `-m` | `claude-opus-5` | 指定本次使用的模型或 `环境/模型` |
+| `--endpoint <ep>` | `-e` | `prod` | 临时指定 `prod`、`msit`、`df` 或可信 `https://...` 地址 |
+| `--file <path>` | `-f` | 无，可重复 | 读取文件作为提示词或上下文 |
+| `--system <text>` | `-s` | 无 | 设置系统提示词 |
+| `--system-file <path>` | | 无 | 从文件读取系统提示词 |
 | `--thinking <level>` | `-t` | `high` | 推理强度：`off` \| `low` \| `medium` \| `high` \| `xhigh` \| `max` |
-| `--show-thinking` | | `false` | 在 `stderr` 打印模型的思维链过程 |
-| `--max-tokens <n>` | | 模型上限 | 最大输出 Token 数 |
-| `--no-stream` | | `false` | 禁用流式输出，等待完整结果一次性返回 |
-| `--json` | `-j` | `false` | 输出结构化 JSON（含 `text`、`thinking`、`usage`） |
-| `--output <path>` | `-o` | `stdout` | 默认输出到 `stdout`；指定文件路径则写入文件（`-o -` 表示 `stdout`） |
-| `--usage` | `-u` | `false` | 完成后在 `stderr` 打印本次调用的 Token 消耗统计 |
+| `--show-thinking` | | 关闭 | 将思考过程输出到 `stderr` |
+| `--max-tokens <n>` | | 模型上限 | 限制最大输出 token 数 |
+| `--no-stream` | | 关闭 | 等待完整回复后一次性输出 |
+| `--json` | `-j` | 关闭 | 输出 JSON 结果 |
+| `--output <path>` | `-o` | 标准输出 | 将结果写入文件；`-o -` 表示标准输出 |
+| `--usage` | `-u` | 关闭 | 完成后在 `stderr` 显示本次 token 用量 |
+| `--help` | `-h` | | 查看帮助 |
 
-### 3. 模型列表、配额查询与网页搜索/抓取
+## 更新
 
-```powershell
-# 查看实时模型列表与云端配额
-loki models
-loki models -e df
-loki usage
-loki usage -e df --json
-
-# 基础网页搜索（返回标题、URL、日期）
-loki search "TypeScript 5.8 release notes"
-loki search -n 4 --lang zh --region CN -o search.json --json "微软 Build 大会"
-
-# 基础网页正文抓取（返回指定 URL 的完整 Markdown 文本，最高 20000 字符）
-loki browse https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-8.html
-loki browse --max-length 8000 -o page.md https://example.com
-```
-
----
-
-## 四、测试
+在之前下载的 `loki_cli` 目录中执行：
 
 ```powershell
-npm test
+git pull --ff-only
+npm install
+npm run install:global
 ```
+
+只执行 `git pull` 不会更新 `~/.loki-cli/app` 中的全局运行副本。
+
+## 常见问题
+
+### 提示未登录或 401
+
+重新执行 `loki login`。多账号环境可使用 `loki login --picker` 选择有权限的企业账号。
+
+### 找不到某个模型
+
+先运行 `loki models` 查看当前环境的实时模型列表，或用 `loki models -e df` 检查其他环境。
+
+### `loki` 命令找不到
+
+确认已执行 `npm run install:global`，并重新打开终端窗口。
+
+## 隐私与卸载
+
+- 本地配置、账号和令牌缓存在 `~/.loki-cli/config.json`，不要公开或提交该文件。
+- 不要在提示词、附加文件、搜索词或网页 URL 中发送未获授权的数据。
+- 不要将自定义 endpoint 指向不可信地址，否则对方会收到你的令牌和请求内容。
+- 清除本地保存的令牌可执行 `loki logout`。
+
+完全卸载时可执行 `npm uninstall -g loki_cli`，并删除 `~/.loki-cli`。
