@@ -1,0 +1,36 @@
+{
+  "name": "loki_cli",
+  "version": "1.0.0",
+  "description": "Standalone Microsoft Entra (Loki LLM API) CLI for Claude and OpenAI models",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/cli.ts",
+  "bin": {
+    "loki": "./bin/loki.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "os": [
+    "win32"
+  ],
+  "engines": {
+    "node": ">=22.6.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/idyllic84/loki_cli.git"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
+    "install:global": "node ./scripts/install-global.mjs"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^7.1.0",
+    "@azure/msal-node-extensions": "^5.5.2"
+  }
+}
