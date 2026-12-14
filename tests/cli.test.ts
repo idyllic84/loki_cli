@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,6 +7,7 @@ import { buildUserPrompt, emitOutput, parseCliArgs } from "../src/cli.ts";
 import { DF_UPSTREAM, MSIT_UPSTREAM, PROD_UPSTREAM, parseModelSpec, resolveEndpointAlias } from "../src/config.ts";
 import { buildAnthropicPayload, buildOpenAIResponsesPayload, callLokiLlm } from "../src/llm.ts";
 import { formatSearchResults, lokiWebBrowse, lokiWebSearch } from "../src/search.ts";
+import { acquireWamToken, clearAuthCache, type AuthPromptEvent } from "../src/wam.ts";
 
 test("parseModelSpec supports <endpoint>/<model> and bare <model>", () => {
 	assert.deepEqual(parseModelSpec("df/claude-opus-5.5"), {
@@ -241,6 +242,62 @@ test("emitOutput writes to stdout by default (or '-') and writes to file when -o
 		}
 		assert.deepEqual(chunks, ["stdout default\n", "stdout dash\n"]);
 	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("parseCliArgs supports --browser and --device-code for login", () => {
+	const browser = parseCliArgs(["login", "--browser", "--account", "user@example.com"]);
+	assert.equal(browser.command, "login");
+	assert.equal(browser.browser, true);
+	assert.equal(browser.deviceCode, false);
+	assert.equal(browser.account, "user@example.com");
+
+	const dc = parseCliArgs(["login", "--device-code"]);
+	assert.equal(dc.command, "login");
+	assert.equal(dc.deviceCode, true);
+	assert.equal(dc.browser, false);
+});
+
+test("auth helper falls back WAM -> Browser -> Device Code and streams live prompts", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "loki-cli-auth-"));
+	const prevCfg = process.env.LOKI_CLI_CONFIG;
+	const prevWam = process.env.LOKI_DISABLE_WAM;
+	const prevBrowser = process.env.LOKI_DISABLE_BROWSER;
+	process.env.LOKI_CLI_CONFIG = join(dir, "config.json");
+	process.env.LOKI_DISABLE_WAM = "1";
+	process.env.LOKI_DISABLE_BROWSER = "1";
+	try {
+		const ac = new AbortController();
+		const events: AuthPromptEvent[] = [];
+		await assert.rejects(
+			() =>
+				acquireWamToken("interactive", undefined, {
+					signal: ac.signal,
+					onPrompt: (ev) => {
+						events.push(ev);
+						if (ev.type === "device_code") ac.abort();
+					},
+				}),
+			/aborted/i,
+		);
+		assert.ok(events.some((e) => e.type === "fallback" && e.from === "browser" && e.to === "device_code"));
+		const dc = events.find((e) => e.type === "device_code");
+		assert.ok(dc && dc.type === "device_code" && dc.userCode.length >= 6 && dc.verificationUri.includes("microsoft.com"));
+
+		// Verify clearAuthCache removes persisted MSAL cache file.
+		const cacheFile = join(dir, "msal-cache.json");
+		writeFileSync(cacheFile, "{}", "utf8");
+		assert.equal(existsSync(cacheFile), true);
+		clearAuthCache();
+		assert.equal(existsSync(cacheFile), false);
+	} finally {
+		if (prevCfg === undefined) delete process.env.LOKI_CLI_CONFIG;
+		else process.env.LOKI_CLI_CONFIG = prevCfg;
+		if (prevWam === undefined) delete process.env.LOKI_DISABLE_WAM;
+		else process.env.LOKI_DISABLE_WAM = prevWam;
+		if (prevBrowser === undefined) delete process.env.LOKI_DISABLE_BROWSER;
+		else process.env.LOKI_DISABLE_BROWSER = prevBrowser;
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

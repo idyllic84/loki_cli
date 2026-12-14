@@ -98,10 +98,13 @@ export function parseModelSpec(spec: string): { endpoint?: string; model: string
 
 // ---------------------------------------------------------------- Local State Persistence
 
+export type AuthMethod = "wam" | "browser" | "device_code";
+
 export interface LokiCliConfig {
 	endpoint: string;
 	defaultModel: string;
 	account?: string;
+	authMethod?: AuthMethod;
 	accessToken?: string;
 	expiresAt?: number; // Unix seconds
 }
@@ -109,6 +112,10 @@ export interface LokiCliConfig {
 export function getConfigPath(): string {
 	if (process.env.LOKI_CLI_CONFIG) return process.env.LOKI_CLI_CONFIG;
 	return join(homedir(), ".loki-cli", "config.json");
+}
+
+export function getMsalCachePath(): string {
+	return join(dirname(getConfigPath()), "msal-cache.json");
 }
 
 export function loadCliConfig(): LokiCliConfig {

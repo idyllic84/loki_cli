@@ -15,9 +15,6 @@
     "README.md",
     "LICENSE"
   ],
-  "os": [
-    "win32"
-  ],
   "engines": {
     "node": ">=22.6.0"
   },
@@ -30,7 +27,9 @@
     "install:global": "node ./scripts/install-global.mjs"
   },
   "dependencies": {
-    "@azure/msal-node": "^7.1.0",
+    "@azure/msal-node": "^7.1.0"
+  },
+  "optionalDependencies": {
     "@azure/msal-node-extensions": "^5.5.2"
   }
 }

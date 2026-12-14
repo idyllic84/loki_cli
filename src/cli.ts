@@ -16,7 +16,15 @@ import {
 import { callLokiLlm, type ThinkingEffort } from "./llm.ts";
 import { fetchLokiQuota, formatLokiQuota } from "./quota.ts";
 import { formatSearchResults, lokiWebBrowse, lokiWebSearch } from "./search.ts";
-import { acquireWamToken, detectWindowsUpn, getValidToken, listCachedAccounts } from "./wam.ts";
+import {
+	acquireWamToken,
+	clearAuthCache,
+	detectWindowsUpn,
+	getValidToken,
+	listCachedAccounts,
+	type AuthPromptEvent,
+	type WamMode,
+} from "./wam.ts";
 
 const VALID_THINKING_EFFORTS = new Set<string>(["off", "low", "medium", "high", "xhigh", "max"]);
 
@@ -27,8 +35,12 @@ Usage:
   loki [options] [prompt...]              Send a prompt to the LLM (streaming by default)
   loki ask [options] [prompt...]          Explicit subcommand for sending a prompt
 
-  loki login [--account <upn> | --picker] Sign in with Microsoft Entra (Windows WAM SSO)
-  loki logout                             Clear saved login token from local config
+  loki login [options]                    Sign in with Microsoft Entra (WAM, browser PKCE, or device code)
+    --account <upn>                       Hint a specific account UPN / email
+    --picker                              Open the account selector
+    --browser                             Sign in via system browser (PKCE, without WAM)
+    --device-code                         Sign in via OAuth 2.0 device code flow
+  loki logout                             Clear saved login token and refresh cache
   loki whoami                             Show current account, token status, endpoint, and model
 
   loki endpoint [prod|msit|df|<url>]      View or switch the default Loki endpoint
@@ -79,6 +91,8 @@ export interface ParsedCliArgs {
 	showUsage: boolean;
 	account?: string;
 	picker: boolean;
+	browser: boolean;
+	deviceCode: boolean;
 	maxResults?: number;
 	language?: string;
 	region?: string;
@@ -95,6 +109,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 		json: false,
 		showUsage: false,
 		picker: false,
+		browser: false,
+		deviceCode: false,
 	};
 
 	const args = [...argv];
@@ -231,6 +247,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
 			result.picker = true;
 			continue;
 		}
+		if (arg === "--browser") {
+			result.browser = true;
+			continue;
+		}
+		if (arg === "--device-code") {
+			result.deviceCode = true;
+			continue;
+		}
 		if (arg === "-n" || arg === "--max-results") {
 			const n = Number.parseInt(args[++i] || "", 10);
 			if (!Number.isFinite(n) || n < 1 || n > 6) throw new Error("--max-results must be between 1 and 6");
@@ -347,32 +371,67 @@ export function emitOutput(text: string, outputPath?: string): void {
 	process.stdout.write(out);
 }
 
+function formatAuthMethod(method?: string): string {
+	if (method === "browser") return "Browser PKCE";
+	if (method === "device_code") return "Device Code";
+	if (method === "wam") return "Windows WAM";
+	return process.platform === "win32" ? "Windows WAM (auto-fallback)" : "Browser PKCE / Device Code";
+}
+
+function logAuthPrompt(event: AuthPromptEvent): void {
+	if (event.type === "fallback") {
+		console.error(`[loki] ${event.from} sign-in unavailable (${event.reason}); falling back to ${event.to}...`);
+	} else if (event.type === "browser_url") {
+		console.error(`[loki] Opened browser for Microsoft Entra sign-in.`);
+		console.error(`[loki] If needed, copy this URL into your corporate browser profile:\n${event.url}`);
+	} else if (event.type === "device_code") {
+		console.error(`\n[loki] ${event.message}\n`);
+	}
+}
+
 async function handleLogin(parsed: ParsedCliArgs): Promise<void> {
-	const mode = parsed.picker ? "interactive_only" : "interactive";
-	const hint = parsed.account || (parsed.picker ? undefined : (await listCachedAccounts())[0] || (await detectWindowsUpn()));
-	console.error(`Acquiring Microsoft Entra token via Windows WAM${hint ? ` (${hint})` : ""}...`);
-	const tok = await acquireWamToken(mode, hint);
+	let mode: WamMode = "interactive";
+	if (parsed.deviceCode) mode = "device_code";
+	else if (parsed.browser) mode = "browser";
+	else if (parsed.picker) mode = "interactive_only";
+
+	const hint =
+		parsed.account ||
+		(mode === "interactive_only" || mode === "device_code"
+			? undefined
+			: (await listCachedAccounts())[0] || (await detectWindowsUpn()));
+	const modeDesc =
+		mode === "browser"
+			? "system browser (PKCE)"
+			: mode === "device_code"
+				? "device code flow"
+				: process.platform === "win32"
+					? "Microsoft Entra (WAM with automatic fallback)"
+					: "Microsoft Entra (browser PKCE / device code)";
+	console.error(`Acquiring Microsoft Entra token via ${modeDesc}${hint ? ` (${hint})` : ""}...`);
+	const tok = await acquireWamToken(mode, hint, { onPrompt: logAuthPrompt });
 	const validMin = Math.max(1, Math.round((tok.expiresAt - Date.now() / 1000) / 60));
-	console.log(`Logged in as: ${tok.account} (valid ~${validMin}m)`);
+	console.log(`Logged in as: ${tok.account} via ${formatAuthMethod(tok.authMethod)} (valid ~${validMin}m)`);
 	console.log(`Config saved: ${getConfigPath()}`);
 }
 
 async function handleLogout(): Promise<void> {
-	saveCliConfig({ accessToken: undefined, expiresAt: undefined });
-	console.log("Cleared saved access token from local config.");
+	clearAuthCache();
+	console.log("Cleared saved access token and MSAL refresh cache.");
 }
 
 async function handleWhoami(): Promise<void> {
 	const cfg = loadCliConfig();
 	const nowSec = Math.floor(Date.now() / 1000);
-	let tokenStatus = "no cached token (will acquire via WAM on next request)";
+	let tokenStatus = "no cached token (will refresh on next request)";
 	if (cfg.accessToken && cfg.expiresAt) {
 		const remMin = Math.round((cfg.expiresAt - nowSec) / 60);
-		tokenStatus = remMin > 0 ? `valid (~${remMin}m remaining)` : "expired (will refresh via WAM)";
+		tokenStatus = remMin > 0 ? `valid (~${remMin}m remaining)` : "expired (will refresh automatically)";
 	}
 	const accounts = await listCachedAccounts();
 	console.log(`Config file  : ${getConfigPath()}`);
 	console.log(`Account      : ${cfg.account || accounts[0] || (await detectWindowsUpn()) || "not logged in"}`);
+	console.log(`Auth method  : ${formatAuthMethod(cfg.authMethod)}`);
 	console.log(`Token status : ${tokenStatus}`);
 	console.log(`Endpoint     : ${formatEndpointLabel(cfg.endpoint)}`);
 	console.log(`Default model: ${cfg.defaultModel}`);
