@@ -118,6 +118,10 @@ export function getMsalCachePath(): string {
 	return join(dirname(getConfigPath()), "msal-cache.json");
 }
 
+export function getErrorLogPath(): string {
+	return join(dirname(getConfigPath()), "errors.log");
+}
+
 export function loadCliConfig(): LokiCliConfig {
 	const path = getConfigPath();
 	const defaults: LokiCliConfig = {

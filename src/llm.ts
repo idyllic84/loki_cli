@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { inferApiForModelId } from "./catalog.ts";
 import { DEFAULT_UPSTREAM, LOKI_HEADERS, type LokiApi } from "./config.ts";
+import { extractLokiTrace, formatLokiTrace, recordLokiError } from "./trace.ts";
 
 export type ThinkingEffort = "off" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -233,7 +234,12 @@ async function callAnthropicMessages(
 	});
 
 	if (!response.ok) {
-		throw new Error(`Loki /v1/messages failed: ${await formatHttpError(response)}`);
+		const detail = await formatHttpError(response);
+		const trace = extractLokiTrace(response.headers, cid);
+		const suffix = formatLokiTrace(trace);
+		const msg = `Loki /v1/messages failed: ${detail}${suffix ? ` ${suffix}` : ""}`;
+		recordLokiError({ operation: "POST /v1/messages", endpoint, model: opts.model, status: response.status, trace, message: detail });
+		throw new Error(msg);
 	}
 
 	const usage: LlmUsage = {
@@ -328,7 +334,12 @@ async function callOpenAIResponses(
 	});
 
 	if (!response.ok) {
-		throw new Error(`Loki /responses failed: ${await formatHttpError(response)}`);
+		const detail = await formatHttpError(response);
+		const trace = extractLokiTrace(response.headers, cid);
+		const suffix = formatLokiTrace(trace);
+		const msg = `Loki /responses failed: ${detail}${suffix ? ` ${suffix}` : ""}`;
+		recordLokiError({ operation: "POST /responses", endpoint, model: opts.model, status: response.status, trace, message: detail });
+		throw new Error(msg);
 	}
 
 	const usage: LlmUsage = {

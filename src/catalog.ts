@@ -3,6 +3,7 @@
  */
 
 import { CREDIT_TO_USD, DEFAULT_UPSTREAM, LOKI_HEADERS, type LokiApi } from "./config.ts";
+import { extractLokiTrace, formatLokiTrace, recordLokiError } from "./trace.ts";
 
 export interface LokiModelCost {
 	input: number;
@@ -146,7 +147,11 @@ export async function fetchLokiCatalog(
 		} catch {
 			// Ignore non-JSON error responses
 		}
-		throw new Error(`Loki GET /models failed: HTTP ${response.status}${detail}.`);
+		const trace = extractLokiTrace(response.headers);
+		const suffix = formatLokiTrace(trace);
+		const baseMsg = `Loki GET /models failed: HTTP ${response.status}${detail}.`;
+		recordLokiError({ operation: "GET /models", endpoint: baseUrl, status: response.status, trace, message: baseMsg });
+		throw new Error(`${baseMsg}${suffix ? ` ${suffix}` : ""}`);
 	}
 
 	let body: { data?: LokiUpstreamModel[] } | null;

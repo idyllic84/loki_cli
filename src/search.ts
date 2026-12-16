@@ -7,6 +7,7 @@
  */
 
 import { DEFAULT_UPSTREAM, LOKI_HEADERS } from "./config.ts";
+import { extractLokiTrace, formatLokiTrace, recordLokiError } from "./trace.ts";
 
 export interface LokiSearchResultItem {
 	url: string;
@@ -81,7 +82,11 @@ async function callWebGroundingMcp(
 
 	if (!response.ok) {
 		const errText = await response.text().catch(() => "");
-		throw new Error(`Loki WebGrounding (${toolName}) failed: HTTP ${response.status} ${errText.slice(0, 200)}`);
+		const trace = extractLokiTrace(response.headers);
+		const suffix = formatLokiTrace(trace);
+		const baseMsg = `Loki WebGrounding (${toolName}) failed: HTTP ${response.status} ${errText.slice(0, 200)}`;
+		recordLokiError({ operation: `POST /tools/web/mcp (${toolName})`, endpoint: baseUrl, status: response.status, trace, message: baseMsg });
+		throw new Error(`${baseMsg}${suffix ? ` ${suffix}` : ""}`);
 	}
 
 	const payload = (await response.json()) as {

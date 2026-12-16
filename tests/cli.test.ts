@@ -301,3 +301,55 @@ test("auth helper falls back WAM -> Browser -> Device Code and streams live prom
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("HTTP errors include server request-id / correlation headers and append to errors.log", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "loki-cli-err-"));
+	const prevCfg = process.env.LOKI_CLI_CONFIG;
+	process.env.LOKI_CLI_CONFIG = join(dir, "config.json");
+	try {
+		t.mock.method(globalThis, "fetch", async () =>
+			new Response(
+				JSON.stringify({ error: { code: "model_not_allowed", message: "Model 'claude-opus-5.5' is not available" } }),
+				{
+					status: 403,
+					headers: {
+						"Content-Type": "application/json",
+						"request-id": "req-test-1234",
+						"x-correlationid": "corr-test-5678",
+						"ms-cv": "cv-test.1",
+					},
+				},
+			),
+		);
+		await assert.rejects(
+			() =>
+				callLokiLlm({
+					token: "TEST_TOKEN",
+					endpoint: PROD_UPSTREAM,
+					model: "claude-opus-5.5",
+					api: "anthropic-messages",
+					prompt: "hi",
+				}),
+			(err: Error) => {
+				assert.match(err.message, /request-id=req-test-1234/);
+				assert.match(err.message, /x-correlationid=corr-test-5678/);
+				assert.match(err.message, /ms-cv=cv-test\.1/);
+				assert.match(err.message, /conversation-id=[0-9a-f-]{36}/);
+				return true;
+			},
+		);
+		const logPath = join(dir, "errors.log");
+		assert.equal(existsSync(logPath), true);
+		const entry = JSON.parse(readFileSync(logPath, "utf8").trim());
+		assert.equal(entry.status, 403);
+		assert.equal(entry.requestId, "req-test-1234");
+		assert.equal(entry.correlationId, "corr-test-5678");
+		assert.equal(entry.msCv, "cv-test.1");
+		assert.match(entry.conversationId, /^[0-9a-f-]{36}$/);
+		assert.equal(entry.model, "claude-opus-5.5");
+	} finally {
+		if (prevCfg === undefined) delete process.env.LOKI_CLI_CONFIG;
+		else process.env.LOKI_CLI_CONFIG = prevCfg;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

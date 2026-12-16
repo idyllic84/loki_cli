@@ -194,6 +194,7 @@ Confirm `npm run install:global` completed without errors, then open a new termi
 ## Privacy & Uninstall
 
 - Local settings, account info, and cached tokens are stored in `~/.loki-cli/config.json` (and `~/.loki-cli/msal-cache.json` for non-WAM refresh tokens). Do not share or commit these files.
+- Failed requests record non-sensitive trace metadata (`request-id`, `x-correlationid`, `ms-cv`, `conversation-id`) in `~/.loki-cli/errors.log` (in addition to printing them in the error output).
 - Do not include unauthorized data in prompts, attached files, search queries, or URLs.
 - Never point a custom endpoint to an untrusted host, as it would receive your bearer token and request payload.
 - Run `loki logout` to clear locally stored tokens.
